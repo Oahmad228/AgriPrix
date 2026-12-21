@@ -19,6 +19,11 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from src.dashboard.reload import drop_stale_modules  # noqa: E402
+
+# After a deployment, never mix the new pages with the shared modules of the old version.
+drop_stale_modules()
+
 from src.dashboard.client import ApiError  # noqa: E402
 from src.dashboard.common import (  # noqa: E402, F401  (re-exported for the tests)
     CSS,

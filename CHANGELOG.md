@@ -2,7 +2,12 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les dates sont celles de la fusion dans `main`.
 
-## [Non publié] — branche `feat/previsions-passees`
+## [Non publié] — branche `feat/rechargement-dashboard`
+
+### Corrigé
+- Dashboard en ligne : après une mise à jour, les fiches marché affichaient une erreur (`AttributeError`) parce que Streamlit gardait en mémoire l'ancienne version des modules partagés. Ils sont maintenant relus dès que leurs fichiers changent.
+
+## [Publié] — `feat/previsions-passees`, fusionné le 2026-12-21
 
 ### Ajouté
 - Fiche marché : « Ce qui était prévu N mois avant » tracé à côté du prix relevé sur les 12 derniers mois (et les mois dont le prix n'est pas encore publié), avec l'écart médian, le nombre de fois où le vrai prix est tombé dans la fourchette, et un tableau mois par mois. Le modèle est entraîné seulement jusqu'à la plus ancienne date de prévision affichée : aucun prix postérieur à une prévision n'y entre. Affichage seul : choix des modèles, scores et prévisions publiées inchangés.
