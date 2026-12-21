@@ -34,4 +34,5 @@ WINDOWS: tuple[Window, ...] = (CAL_2021, VAL_W1, VAL_W2, TEST_W3)
 SELECTION_WINDOWS = (VAL_W1.name, VAL_W2.name)  # champion chosen here, never on W3
 HORIZONS = (1, 3, 6)
 HISTORY_CAP_MONTHS = 120  # train on at most the 10 most recent years before T
+PAST_FORECAST_MONTHS = 12  # months of "forecast vs reality" shown on the market sheet
 MIN_TRAIN_OBSERVATIONS = 24  # a series is evaluated in a window only with >= 24 months before T

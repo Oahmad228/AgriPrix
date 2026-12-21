@@ -222,3 +222,53 @@ def test_ridge_never_extrapolates_beyond_training_returns() -> None:
     price = model.predict(extreme)[0]
     ratio = math.log(price / extreme["anchor_value"].iloc[0])
     assert train["target"].min() - 1e-9 <= ratio <= train["target"].max() + 1e-9
+
+
+def test_past_forecasts_never_use_the_prices_they_are_compared_with() -> None:
+    """Changing every price of the last 12 months must not change a forecast whose origin is older."""
+    import pandas as pd
+    from src.ml.data import calendar_id_of
+    from src.ml.train import HORIZONS, past_forecasts
+
+    panel = make_panel(n_series=2, months=80)
+    cutoff = panel.last_month - 12
+    keys = panel.series[["country_iso3", "commodity_group", "lean_season_months"]].iloc[0]
+    champions = pd.DataFrame(
+        {
+            "country_iso3": keys["country_iso3"],
+            "commodity_group": keys["commodity_group"],
+            "horizon_months": HORIZONS,
+            "champion_model_name": "Ridge_Seasonal",
+        }
+    )
+    no_calibration = pd.DataFrame(
+        columns=["eval_window", "country_iso3", "commodity_group", "model_name",
+                 "horizon_months", "actual_value", "prediction"]
+    )  # fmt: skip
+
+    def run(p):
+        ids = p.series["series_id"].tolist()
+        cache = {
+            (keys["country_iso3"], keys["commodity_group"], h): build_supervised(
+                p, ids, h, keys["lean_season_months"]
+            )
+            for h in HORIZONS
+        }
+        return past_forecasts(p, champions, no_calibration, cache)
+
+    base = run(panel)
+    changed = panel.values.copy()
+    changed.loc[changed["month_idx"] > cutoff, "value"] *= 3
+    other = run(type(panel)(panel.series, changed))
+
+    old = base["origin_calendar_id"] <= calendar_id_of(cutoff)
+    assert old.sum() == 2 * (1 + 3 + 6)
+    np.testing.assert_allclose(base.loc[old, "yhat_point"], other.loc[old, "yhat_point"])
+    assert not np.allclose(base.loc[~old, "yhat_point"], other.loc[~old, "yhat_point"])
+    # Exactly what could have been announced: the training data never postdate the origin.
+    assert (base["trained_until_calendar_id"] <= base["origin_calendar_id"]).all()
+    # 12 known months per series, plus the pending ones (target after the last data month).
+    known = base["target_calendar_id"] <= calendar_id_of(panel.last_month)
+    assert base[known].groupby("horizon_months").size().tolist() == [24, 24, 24]
+    assert base[~known].groupby("horizon_months").size().to_dict() == {3: 4, 6: 10}
+    assert base["yhat_lower_80"].isna().all()  # no calibration residual: no invented interval

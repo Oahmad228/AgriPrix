@@ -33,12 +33,13 @@ def header(countries: list[dict]):
     wanted = (param("pays") or "BFA").upper()
     shown = [c for c in countries if wanted in ("TOUS", c["country_iso3"])] or countries
     latest = max(c["max_observed_date"] for c in shown)
+    forecasted = sum(1 for c in countries if c["ml_eligible_series"])  # not every covered country
     left, right = st.columns([3, 1], vertical_alignment="bottom")
     with left:
         st.title("Où les prix sont‑ils anormaux ce mois‑ci ?")  # no-break hyphen and space
         st.markdown(
             f'<p class="ap-sub">Données jusqu\'à {month(latest)} · mise à jour mensuelle · '
-            f"{run['ml_eligible_series']} séries prévues dans {len(countries)} pays</p>",
+            f"{run['ml_eligible_series']} séries prévues dans {forecasted} pays</p>",
             unsafe_allow_html=True,
         )
     return right

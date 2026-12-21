@@ -29,8 +29,10 @@ from src.ml.windows import (
     HISTORY_CAP_MONTHS,
     HORIZONS,
     MIN_TRAIN_OBSERVATIONS,
+    PAST_FORECAST_MONTHS,
     SELECTION_WINDOWS,
     TEST_W3,
+    VAL_W2,
     WINDOWS,
 )
 
@@ -55,6 +57,7 @@ class TrainingResult:
     forecasts: pd.DataFrame  # production forecasts of the champions
     report: dict[str, float] = field(default_factory=dict)
     anomalies: pd.DataFrame = field(default_factory=pd.DataFrame)
+    past_forecasts: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def _train_rows(data: pd.DataFrame, cutoff: int) -> pd.DataFrame:
@@ -332,6 +335,63 @@ def production_forecasts(
     return pd.concat(forecasts, ignore_index=True), pd.DataFrame(quantile_rows)
 
 
+def past_forecasts(
+    panel: Panel, champions: pd.DataFrame, predictions: pd.DataFrame, cache: SupervisedCache
+) -> pd.DataFrame:
+    """What each champion would have forecast h months earlier, for the last 12 months.
+
+    The model is trained up to the oldest origin shown and frozen: every forecast uses only
+    prices that existed when it would have been made. Targets after the last data month are
+    kept: their real price is simply not known yet. Intervals use the W2 errors, as for the
+    final test (W3). Display only: scores and model choice are unchanged.
+    """
+    first_target = panel.last_month - PAST_FORECAST_MONTHS + 1
+    last_obs = panel.values.groupby("series_id")["month_idx"].max()
+    frames = []
+    for row in champions.itertuples():
+        key = (row.country_iso3, row.commodity_group, row.horizon_months)
+        name, data = row.champion_model_name, cache[key]
+        cutoff = first_target - row.horizon_months
+        train = _train_rows(data, cutoff)
+        origins = data[
+            (data["target_month_idx"] >= first_target)
+            & (data["month_idx"] < data["series_id"].map(last_obs))
+            & data["series_id"].isin(_testable_series(panel, cutoff))
+        ]
+        if train.empty or origins.empty:
+            continue
+        point = make_model(name).fit(train).predict(origins)
+        calib = predictions[
+            (predictions["eval_window"] == VAL_W2.name)
+            & (predictions["country_iso3"] == row.country_iso3)
+            & (predictions["commodity_group"] == row.commodity_group)
+            & (predictions["model_name"] == name)
+            & (predictions["horizon_months"] == row.horizon_months)
+        ]
+        errors = log_errors(calib["actual_value"], calib["prediction"])
+        errors = errors[~np.isnan(errors)]
+        radius = log_conformal_radius(errors) if errors.size else np.nan
+        lower, upper = apply_log_interval(point, radius)
+        frames.append(
+            pd.DataFrame(
+                {
+                    "series_id": origins["series_id"].to_numpy(),
+                    "horizon_months": row.horizon_months,
+                    "target_calendar_id": [
+                        calendar_id_of(int(m)) for m in origins["target_month_idx"]
+                    ],
+                    "origin_calendar_id": [calendar_id_of(int(m)) for m in origins["month_idx"]],
+                    "trained_until_calendar_id": calendar_id_of(cutoff),
+                    "yhat_point": point,
+                    "yhat_lower_80": lower,
+                    "yhat_upper_80": upper,
+                    "model_name": name,
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 def headline_report(metrics: pd.DataFrame, champions: pd.DataFrame) -> dict[str, float]:
     """W3 (final test) and W1 (2022 shock) figures of the champions, per horizon.
 
@@ -398,6 +458,8 @@ def run_training(engine: Engine, *, git_sha: str = "dev-local", use_mlflow: bool
             champions = add_test_quality(choose_champions(metrics), metrics)
         with _stage("production forecasts"):
             forecasts, prod_quantiles = production_forecasts(panel, champions, predictions, cache)
+        with _stage("past forecasts"):
+            past = past_forecasts(panel, champions, predictions, cache)
         with engine.connect() as conn, _stage("anomaly detection"):
             _meta, prices = load_scope(conn)
             anomalies = alerts(robust_scores(prices)) if not prices.empty else pd.DataFrame()
@@ -409,6 +471,7 @@ def run_training(engine: Engine, *, git_sha: str = "dev-local", use_mlflow: bool
             forecasts,
             headline_report(metrics, champions),
             anomalies,
+            past,
         )
         with _stage("mlflow tracking"):
             run_ids = (
@@ -500,6 +563,17 @@ def _write(engine: Engine, run_id: int, panel: Panel, result: TrainingResult, ru
                 for r in result.forecasts.to_dict("records")
             ),
         )  # fmt: skip
+        if not result.past_forecasts.empty:
+            p_cols = list(result.past_forecasts.columns)
+            db.copy_rows(
+                conn,
+                "fact_past_forecast",
+                ["run_id", *p_cols],
+                (
+                    (run_id, *(_sql(r[c]) for c in p_cols))
+                    for r in result.past_forecasts.to_dict("records")
+                ),
+            )
         conn.execute(
             text("UPDATE training_run SET is_production_active = FALSE WHERE is_production_active")
         )

@@ -14,12 +14,13 @@ from sqlalchemy import Engine, text
 
 logger = logging.getLogger("agriprix.ops")
 
-# Every table whose rows belong to a training_run (V002, V003).
+# Every table whose rows belong to a training_run (V002, V003, V006).
 RUN_TABLES = (
     "fact_model_metrics_by_series",
     "fact_conformal_quantiles",
     "fact_champion_model",
     "fact_forecast",
+    "fact_past_forecast",
     "fact_anomaly",
 )
 

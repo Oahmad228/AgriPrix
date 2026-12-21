@@ -114,6 +114,14 @@ NEAR = {
 }
 COUNTRY = {"country_iso3": "BFA", "country_name_fr": "Burkina Faso", "ml_eligible_series": 1,
            "max_observed_date": "2025-12-01", "lean_season_months": "06,07,08,09"}  # fmt: skip
+PAST = [
+    {"series_id": 1, "horizon_months": h, "origin_period": "2025-09-01", "target_period": target,
+     "trained_until": "2024-12-01", "yhat": 280.0, "lower_80": 250.0, "upper_80": 300.0,
+     "actual": actual, "error_pct": error, "model": "LightGBM_Global"}
+    for h in (1, 3, 6)
+    for target, actual, error in (("2025-11-01", 270.0, 3.7), ("2025-12-01", 311.0, -10.0),
+                                  ("2026-01-01", None, None))
+]  # fmt: skip
 FAKE_API = {
     "countries": lambda: [COUNTRY, {**COUNTRY, "country_iso3": "MLI", "country_name_fr": "Mali"}],
     "commodities": lambda country: [{"commodity_group": "Millet"}],
@@ -126,6 +134,7 @@ FAKE_API = {
     "history": lambda sid: {"observations": _history()},
     "forecasts": lambda **kw: {"items": [] if kw.get("series_id") == 2 else FORECASTS,
                                "data_until": "2025-12-01"},
+    "past_forecasts": lambda sid: PAST,
     "anomalies": lambda **kw: {"items": [ALERT], "total": 1},
     "model_metrics": lambda window, **kw: {"items": [
         {"model_name": m, "horizon_months": h, "series": 1, "mape_pct": 9.0, "gain_vs_naive_pct": g,
@@ -304,3 +313,42 @@ def test_chart_legend_sits_in_a_reserved_bottom_margin() -> None:
     fig = charts.price_figure(_history(), [ALERT], FORECASTS, "KG", "XOF", "06,07,08,09")
     assert fig.layout.legend.yref == "container" and fig.layout.legend.yanchor == "bottom"
     assert fig.layout.margin.b >= 120  # room for the legend wrapped on a phone
+
+
+def test_past_forecasts_are_drawn_next_to_the_observed_price() -> None:
+    past = [p for p in PAST if p["horizon_months"] == 3]
+    fig = charts.price_figure(_history(), [], FORECASTS, "KG", "XOF", None, past=past)
+    trace = next(t for t in fig.data if t.name == "Ce qui était prévu 3 mois avant")
+    assert list(trace.y) == [280.0, 280.0, 280.0]
+    assert "vrai prix : 270 (écart +4 %)" in trace.customdata[0]
+    assert trace.customdata[2] == "vrai prix pas encore publié"
+    assert not [t for t in charts.price_figure(_history(), [], [], "KG", "XOF", None).data
+                if (t.name or "").startswith("Ce qui était prévu")]  # fmt: skip
+
+
+def test_market_sheet_tells_the_past_error(monkeypatch) -> None:
+    page = _page(monkeypatch, "views/marche.py", pays="BFA", produit="mil", marche="1", h="3")
+    assert not page.exception
+    text = _text(page)
+    assert "faite 3 mois avant s'est écartée du vrai prix de 7 % (écart médian)" in text
+    assert "dans la fourchette 1 fois sur 2" in text
+    assert "entraîné seulement jusqu'à déc. 2024" in text
+
+
+def test_market_sheet_survives_an_api_without_past_forecasts(monkeypatch) -> None:
+    def refuse(_series_id):
+        raise client.ApiError("404")
+
+    monkeypatch.setattr(client, "_past_forecasts", refuse)
+    assert client.past_forecasts(1) == []
+
+
+def test_home_counts_only_countries_with_forecasts(monkeypatch) -> None:
+    ivory = {
+        **COUNTRY,
+        "country_iso3": "CIV",
+        "country_name_fr": "Côte d'Ivoire",
+        "ml_eligible_series": 0,
+    }
+    monkeypatch.setitem(FAKE_API, "countries", lambda: [COUNTRY, ivory])
+    assert "782 séries prévues dans 1 pays" in _text(_page(monkeypatch))

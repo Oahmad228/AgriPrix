@@ -138,3 +138,18 @@ def test_map_frames_the_country_and_marks_states_clearly() -> None:
     sizes = {t.name: t.marker.size for t in fig.data if t.name}
     assert sizes["▲ Hausse anormale"] >= 2 * sizes["○ Prix dans la normale"]  # solid and larger
     assert "aucune prise de position" in maps.BORDERS_NOTE
+
+
+def test_past_sentence_counts_known_months_only() -> None:
+    row = {"lower_80": 90.0, "upper_80": 110.0}
+    past = [
+        {**row, "actual": 100.0, "error_pct": 5.0},
+        {**row, "actual": 130.0, "error_pct": -20.0},
+        {**row, "actual": None, "error_pct": None},
+    ]
+    text = reading.past_sentence(past, 3)
+    assert "sur les 2 derniers mois connus" in text and "de 12 %" in text
+    assert "1 fois sur 2" in text
+    assert reading.past_sentence(past[2:], 3) is None
+    no_range = [{"actual": 100.0, "error_pct": 5.0, "lower_80": None, "upper_80": None}]
+    assert "fourchette" not in reading.past_sentence(no_range, 1)

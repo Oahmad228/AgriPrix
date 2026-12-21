@@ -104,6 +104,45 @@ def side_panel(chosen: dict | None, forecasts: list[dict], selected: dict, horiz
         )
 
 
+def past_block(past: list[dict], selected: dict, horizon: int) -> None:
+    """Forecast vs reality: the error in a sentence, then month by month."""
+    sentence = reading.past_sentence(past, horizon)
+    if not sentence:
+        return
+    trained = month(past[0]["trained_until"])
+    st.markdown(
+        f'<p class="ap-lead">{sentence}</p><p class="ap-note">Ligne en petits points : ce que le '
+        f"modèle aurait annoncé {horizon} mois avant, entraîné seulement jusqu'à {trained} et avec "
+        "les seuls prix connus à ce moment-là. L'écart avec le prix relevé est l'erreur, montrée "
+        "telle quelle. Choisissez « 1 an » pour la voir de près.</p>",
+        unsafe_allow_html=True,
+    )
+    unit, currency = selected["unit_measure"], selected["currency_code"]
+    value = lambda v: "—" if v is None else charts.fmt_value(v, unit, currency)  # noqa: E731
+    with st.expander("Prévu et réel, mois par mois"):
+        st.dataframe(
+            pd.DataFrame(
+                {
+                    "Mois visé": [month(p["target_period"]) for p in past],
+                    "Prévu en": [month(p["origin_period"]) for p in past],
+                    "Prévision": [value(p["yhat"]) for p in past],
+                    "Prix réel": [
+                        "pas encore publié" if p["actual"] is None else value(p["actual"])
+                        for p in past
+                    ],
+                    "Écart": [
+                        "—"
+                        if p["error_pct"] is None
+                        else f"{p['error_pct']:+.0f} %".replace("-", "−")
+                        for p in past
+                    ],
+                }
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+
 def price_block(
     view: View, country: dict, selected: dict, hist: dict, forecasts: list[dict]
 ) -> tuple[int, str]:
@@ -119,18 +158,22 @@ def price_block(
             format_func=lambda k: PERIODS[k][0], label_visibility="collapsed",
         ) or view.period  # fmt: skip
         chosen = next((f for f in forecasts if f["horizon_months"] == horizon), None)
+        past = [p for p in client.past_forecasts(selected["series_id"])
+                if p["horizon_months"] == horizon] if forecasts else []  # fmt: skip
         chart, side = st.columns([3, 1], gap="medium")
         with chart:
             fig = charts.price_figure(
                 hist["observations"], client.anomalies(series_id=selected["series_id"])["items"],
                 forecasts, selected["unit_measure"], selected["currency_code"],
                 country["lean_season_months"], years=PERIODS[period][1], theme=current_theme(),
+                past=past,
             )  # fmt: skip
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
             st.markdown('<p class="ap-note">Bandes ocre : période de soudure (juin-septembre). '
                         "Survol : prix, date et écart à la normale.</p>", unsafe_allow_html=True)  # fmt: skip
         with side:
             side_panel(chosen, forecasts, selected, horizon)
+        past_block(past, selected, horizon)
         if forecasts:
             unit, currency = selected["unit_measure"], selected["currency_code"]
             table = pd.DataFrame(
