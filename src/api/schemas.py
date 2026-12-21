@@ -120,6 +120,25 @@ class ForecastResponse(BaseModel):
     items: list[Forecast]
 
 
+class PastForecast(BaseModel):
+    series_id: int
+    horizon_months: int
+    origin_period: date = Field(description="Month the forecast would have been made")
+    target_period: date
+    trained_until: date = Field(description="Last month whose price the model was trained on")
+    yhat: float
+    lower_80: float | None
+    upper_80: float | None
+    actual: float | None = Field(description="Price observed since; null if not published yet")
+    error_pct: float | None = Field(description="forecast / actual - 1, in %")
+    model: str
+
+
+class PastForecastResponse(BaseModel):
+    training_run_id: int
+    items: list[PastForecast]
+
+
 class Anomaly(BaseModel):
     series_id: int
     country_iso3: str

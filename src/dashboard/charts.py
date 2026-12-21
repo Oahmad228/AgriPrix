@@ -102,10 +102,12 @@ def price_figure(
     lean_spec: str | None,
     years: int | None = 5,
     theme: str | None = None,
+    past: list[dict] | None = None,
 ) -> go.Figure:
     """years: 1, 5 or None (whole history). Every year (or quarter on one year) is labelled.
 
-    theme: "light" or "dark" (colours from tokens.palette)."""
+    theme: "light" or "dark" (colours from tokens.palette).
+    past: forecasts of one horizon made in the past, drawn next to the observed price."""
     c = tk.palette(theme)
     obs = pd.DataFrame(observations)
     obs["period"] = pd.to_datetime(obs["period"])
@@ -116,6 +118,8 @@ def price_figure(
     end = obs["period"].max()
     if forecasts:
         end = max(end, pd.to_datetime(max(f["target_period"] for f in forecasts)))
+    if past:
+        end = max(end, pd.to_datetime(max(p["target_period"] for p in past)))
     first = obs["period"].min()
     start = first if years is None else max(first, obs["period"].max() - pd.DateOffset(years=years))
 
@@ -155,6 +159,24 @@ def price_figure(
                     + "<br>%{customdata[0]:+.0f} % par rapport au niveau attendu<extra></extra>",
                 )
             )  # fmt: skip
+    if past:
+        made = sorted(past, key=lambda p: p["target_period"])
+        verdicts = [
+            "vrai prix pas encore publié" if p["actual"] is None
+            else f"vrai prix : {p['actual']:,.0f}".replace(",", " ") + f" (écart {p['error_pct']:+.0f} %)"
+            for p in made
+        ]  # fmt: skip
+        fig.add_trace(
+            go.Scatter(
+                x=pd.to_datetime([p["target_period"] for p in made]), y=[p["yhat"] for p in made],
+                mode="lines+markers", name=f"Ce qui était prévu {made[0]['horizon_months']} mois avant",
+                line={"color": c["FORECAST"], "width": 1.5, "dash": "dot"},
+                marker={"symbol": "circle-open", "size": 6, "color": c["FORECAST"]},
+                customdata=verdicts,
+                hovertemplate="%{x|%b %Y} : %{y:,.0f} " + label
+                + " prévus à l'avance<br>%{customdata}<extra></extra>",
+            )
+        )  # fmt: skip
     if forecasts:
         fc = pd.DataFrame(sorted(forecasts, key=lambda f: f["horizon_months"]))
         origin = pd.to_datetime(fc["origin_period"].iloc[0])
@@ -190,10 +212,10 @@ def price_figure(
 
     ticks = _date_ticks(start, end)
     fig.update_layout(
-        # The legend (6 entries) wraps onto up to 5 lines on a phone: it sits at the bottom
+        # The legend (7 entries) wraps onto up to 6 lines on a phone: it sits at the bottom
         # of the figure frame (yref "container") in a reserved margin, never cut off.
-        height=500,
-        margin={"l": 8, "r": 8, "t": 8, "b": 130},
+        height=520,
+        margin={"l": 8, "r": 8, "t": 8, "b": 150},
         paper_bgcolor=c["BG_BLOCK"],
         plot_bgcolor=c["BG_BLOCK"],
         font={"family": FONT, "color": c["INK"], "size": 13},

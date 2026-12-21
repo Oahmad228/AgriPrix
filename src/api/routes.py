@@ -264,6 +264,48 @@ def list_forecasts(
     }
 
 
+@router.get("/forecasts/past", response_model=schemas.PastForecastResponse, tags=["Prévisions"])
+@limited
+def past_forecasts(
+    request: Request,
+    conn: Conn,
+    series_id: int,
+    horizon: Annotated[int | None, Query(description="1, 3 or 6 months")] = None,
+):
+    """What the model would have forecast h months earlier, next to the price observed since.
+
+    Out of sample: the model never saw the prices of the months shown (see trained_until).
+    Empty until a training campaign has written them.
+    """
+    if horizon is not None and horizon not in (1, 3, 6):
+        raise HTTPException(422, "horizon must be 1, 3 or 6")
+    run = _active_run(conn)
+    # The API may be deployed before the monthly job applies migration V006.
+    if conn.execute(text("SELECT to_regclass('fact_past_forecast')")).scalar_one() is None:
+        return {"training_run_id": run["run_id"], "items": []}
+    rows = conn.execute(
+        text(
+            "SELECT p.series_id, p.horizon_months, o.period_start_date AS origin_period,"
+            "  t.period_start_date AS target_period, u.period_start_date AS trained_until,"
+            "  p.yhat_point AS yhat, p.yhat_lower_80 AS lower_80, p.yhat_upper_80 AS upper_80,"
+            "  a.observed_value AS actual,"
+            "  100 * (p.yhat_point / NULLIF(a.observed_value, 0) - 1) AS error_pct,"
+            "  p.model_name AS model"
+            " FROM fact_past_forecast p"
+            " JOIN dim_calendar o ON o.calendar_id = p.origin_calendar_id"
+            " JOIN dim_calendar t ON t.calendar_id = p.target_calendar_id"
+            " JOIN dim_calendar u ON u.calendar_id = p.trained_until_calendar_id"
+            " LEFT JOIN fact_price_observation a ON a.series_id = p.series_id"
+            "  AND a.calendar_id = p.target_calendar_id AND a.is_observed"
+            " WHERE p.run_id = :run AND p.series_id = :sid"
+            + (" AND p.horizon_months = :h" if horizon is not None else "")
+            + " ORDER BY p.horizon_months, t.period_start_date"
+        ),
+        {"run": run["run_id"], "sid": series_id, "h": horizon},
+    ).mappings()
+    return {"training_run_id": run["run_id"], "items": [dict(r) for r in rows]}
+
+
 @router.get("/anomalies", response_model=schemas.AnomalyPage, tags=["Anomalies"])
 @limited
 def list_anomalies(

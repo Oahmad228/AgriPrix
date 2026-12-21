@@ -211,3 +211,31 @@ def test_internal_service_calls_are_not_limited_but_proxied_visitors_are(api: Te
 def test_forecasts_carry_the_last_observed_price(api: TestClient) -> None:
     items = api.get("/api/v1/forecasts", params={"country": "SEN"}).json()["items"]
     assert items and all(f["last_value"] > 0 for f in items)
+
+
+def test_past_forecasts_come_with_the_price_observed_since(api: TestClient) -> None:
+    sid = api.get("/api/v1/forecasts", params={"country": "SEN"}).json()["items"][0]["series_id"]
+    items = api.get("/api/v1/forecasts/past", params={"series_id": sid, "horizon": 3}).json()[
+        "items"
+    ]
+    assert items and {i["horizon_months"] for i in items} == {3}
+    last = api.get(f"/api/v1/series/{sid}/history").json()["observations"][-1]["period"]
+    for item in items:
+        assert item["trained_until"] <= item["origin_period"]  # nothing newer than its origin
+        if item["target_period"] <= last:
+            assert item["error_pct"] == pytest.approx(100 * (item["yhat"] / item["actual"] - 1))
+        else:
+            assert (item["actual"], item["error_pct"]) == (None, None)
+        assert item["lower_80"] <= item["yhat"] <= item["upper_80"]
+    assert sum(i["actual"] is None for i in items) == 2  # h - 1 months still to come
+    assert (
+        api.get("/api/v1/forecasts/past", params={"series_id": sid, "horizon": 2}).status_code
+        == 422
+    )
+
+
+def test_past_forecasts_are_empty_before_the_migration(api: TestClient, warehouse: Engine) -> None:
+    with warehouse.begin() as conn:
+        conn.execute(text("DROP TABLE fact_past_forecast"))
+    body = api.get("/api/v1/forecasts/past", params={"series_id": 1})
+    assert (body.status_code, body.json()["items"]) == (200, [])

@@ -123,6 +123,19 @@ def forecasts(series_id: int | None = None, country: str | None = None,
 
 
 @_versioned
+def _past_forecasts(series_id: int) -> list[dict]:
+    return _get("/api/v1/forecasts/past", {"series_id": series_id})["items"]
+
+
+def past_forecasts(series_id: int) -> list[dict]:
+    """Past forecasts next to reality; an extra on the page, so a failure hides only them."""
+    try:
+        return _past_forecasts(series_id)
+    except ApiError:
+        return []
+
+
+@_versioned
 def anomalies(country: str | None = None, commodity_group: str | None = None,
               series_id: int | None = None, since: str | None = None, limit: int = 1000) -> dict:  # fmt: skip
     return _get(

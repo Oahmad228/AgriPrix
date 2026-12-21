@@ -2,7 +2,16 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Les dates sont celles de la fusion dans `main`.
 
-## [Non publié] — branche `ux/legende-chargement`
+## [Non publié] — branche `feat/previsions-passees`
+
+### Ajouté
+- Fiche marché : « Ce qui était prévu N mois avant » tracé à côté du prix relevé sur les 12 derniers mois (et les mois dont le prix n'est pas encore publié), avec l'écart médian, le nombre de fois où le vrai prix est tombé dans la fourchette, et un tableau mois par mois. Le modèle est entraîné seulement jusqu'à la plus ancienne date de prévision affichée : aucun prix postérieur à une prévision n'y entre. Affichage seul : choix des modèles, scores et prévisions publiées inchangés.
+- Route `GET /api/v1/forecasts/past`, table `fact_past_forecast` (migration V006), remplie à chaque campagne.
+
+### Corrigé
+- Accueil : « séries prévues dans N pays » ne compte plus que les pays qui ont une prévision (5, et non 6 : la Côte d'Ivoire n'en a pas).
+
+## [Publié] — `ux/legende-chargement`, fusionné le 2026-11-18
 
 ### Corrigé
 - Légende du graphique de la fiche (et du graphique des modèles) jamais coupée : ancrée en bas du cadre, sur ordinateur comme sur téléphone.

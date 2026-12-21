@@ -7,6 +7,7 @@ value: every sentence is built from fields the API returned.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 
 # Reliability of the 80 % interval, from its coverage measured out of sample (ADR-004 §3.3).
 # Target 80 %: "correcte" from 70 %, "moyenne" from 50 %, "faible" below (validated values
@@ -83,6 +84,25 @@ def forecast_sentence(forecast: dict, unit: str, target_month: str) -> str:
         f"{fr_number(forecast['yhat'])} {unit}, probablement entre "
         f"{fr_number(forecast['lower_80'])} et {fr_number(forecast['upper_80'])} {unit}."
     )
+
+
+def past_sentence(past: list[dict], horizon: int) -> str | None:
+    """How far the forecasts made `horizon` months earlier were from the prices observed since."""
+    known = [p for p in past if p["error_pct"] is not None]
+    if not known:
+        return None
+    count = len(known)
+    gap = fr_number(median(abs(p["error_pct"]) for p in known))
+    when = f"sur les {count} derniers mois connus" if count > 1 else "sur le seul mois connu"
+    text = (
+        f"Vérification {when} : la prévision faite {horizon} mois avant s'est écartée du vrai prix "
+        f"de {gap} % (écart médian)"
+    )
+    ranged = [p for p in known if p["lower_80"] is not None]
+    if ranged:
+        inside = sum(p["lower_80"] <= p["actual"] <= p["upper_80"] for p in ranged)
+        text += f" ; le vrai prix est tombé dans la fourchette {inside} fois sur {len(ranged)}"
+    return text + "."
 
 
 STALE_MONTHS = 6  # a neighbour's last reading older than this is greyed: "relevé ancien"
